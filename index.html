@@ -1215,7 +1215,8 @@ function isOverdue(t) {
 }
 // 「今日すること」の表示対象（人に任せて返信待ちのタスクは一時的に外し、専用の置き場だけに表示する）
 function todayTasks() {
-  return activeTasks().filter(t => canStart(t) && hasTodayReason(t) && !t.waitingOnOther);
+  // 期限超過は着手不可（依存待ち・開始可能日前）でも必ず通常欄に出す（人に任せ中のものは待機中欄へ）
+  return activeTasks().filter(t => !t.waitingOnOther && ((canStart(t) && hasTodayReason(t)) || isOverdue(t)));
 }
 // 人に任せた（返信待ち）状態の切り替え
 function toggleDelegated(id) {
@@ -3673,9 +3674,10 @@ function renderToday(body, actions) {
   }
 
   // 待機中（ブロック中/開始可能日前で今日やる理由のあるもの・人に任せて返信待ちのもの）をまとめて参考表示。
-  // 対応待ち（人に任せた）タスクは「今日が実施期間中のもの」だけに絞る（期間外＝今日やる予定でないものは出さない）。
+  // 対応待ち（人に任せた）タスクは「今日が実施期間中のもの」と「期限超過のもの」に絞る（未来の予定は出さない）。
+  // 人に任せていない期限超過は着手不可でも通常欄（todayTasks）に出すので、ここでは除外して二重表示を防ぐ。
   const waitingTasks = activeTasks().filter(t =>
-    t.waitingOnOther ? todayWithinPeriod(t) : (!canStart(t) && hasTodayReason(t)));
+    t.waitingOnOther ? (todayWithinPeriod(t) || isOverdue(t)) : (!canStart(t) && hasTodayReason(t) && !isOverdue(t)));
   if (waitingTasks.length) {
     body.insertAdjacentHTML("beforeend", `<div class="today-head" data-testid="waiting-head">🔒 待機中（着手不可・返信待ちのため一覧外）</div>`);
     for (const t of waitingTasks) {
