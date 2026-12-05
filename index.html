@@ -2026,7 +2026,7 @@ function taskRowEl(t, opts = {}) {
   if (isArchived(t)) badges.push(`<span class="badge">🗄️ アーカイブ済み</span>`); // 検索結果にのみ出現（通常表示からは除外）
   if (t.dueDate) {
     const od = t.status === "active" && t.dueDate < today;
-    badges.push(`<span class="badge ${od ? "overdue" : "due"}">${t.isMilestone ? "◆" : "納期"} ${fmtDispW(t.dueDate)}${od ? " 超過" + diffDays(today, t.dueDate) + "日" : ""}</span>`);
+    badges.push(`<span class="badge ${od ? "overdue" : "due"}">納期 ${fmtDispW(t.dueDate)}${od ? " 超過" + diffDays(today, t.dueDate) + "日" : ""}</span>`);
   }
   if (t.startDate || t.endDate) {
     const endOd = t.status === "active" && t.endDate && t.endDate < today; // 終了日が過ぎたら期間バッジも期限切れ表示
@@ -2071,7 +2071,6 @@ function taskRowEl(t, opts = {}) {
       <div class="t-title">${esc(t.title)}</div>
       ${badges.length ? `<div class="t-badges">${badges.join("")}</div>` : ""}
     </div>
-    ${t.progress > 0 && t.status === "active" ? `<div class="t-prog">${t.progress}%</div>` : ""}
   `;
   row.querySelector(".task-check").onclick = (e) => { e.stopPropagation(); toggleComplete(t.id); };
   const twBtn = row.querySelector("[data-testid=tree-toggle]");
@@ -2554,9 +2553,8 @@ function renderDetailPanel() {
   const liveDeps = (t.blockedBy || []).filter(id => { const p = getTask(id); return p && !p.deletedAt; }).length;
   const chips = [];
   if (t.startDate || t.endDate) chips.push("期間 " + fmtDisp(t.startDate) + (t.startTime ? " " + t.startTime : "") + "〜" + fmtDisp(t.endDate) + (t.endTime ? " " + t.endTime : ""));
-  if (t.dueDate) chips.push((t.isMilestone ? "◆ " : "納期 ") + fmtDispW(t.dueDate));
+  if (t.dueDate) chips.push("納期 " + fmtDispW(t.dueDate));
   if (t.earliestStartDate) chips.push("⏳ " + fmtDisp(t.earliestStartDate) + "から");
-  if (t.progress > 0) chips.push("進捗 " + t.progress + "%");
   if (liveDeps) chips.push("🔒 依存" + liveDeps + "件");
   if (t.nextAction && t.nextAction.what) chips.push("▶ " + t.nextAction.what);
   if (t.nextAction && t.nextAction.status) chips.push(t.nextAction.status);
@@ -2592,7 +2590,7 @@ function renderDetailPanel() {
           : `<span style="font-size:12px;color:var(--text-dim)">親タスクなし</span>`}
         <button class="btn small" data-testid="tm-parent-edit">${validParent ? "変更" : "＋設定"}</button>
         ${validParent ? `<button class="btn small" data-testid="tm-parent-clear" title="親タスクから独立させる">✕</button>` : ""}
-      </div>${parentHistoryHTML(t)}`;
+      </div>`;
     })()}
     <input id="tm-title" data-testid="tm-title" class="dp-title" value="${esc(t.title)}" placeholder="タイトル">
     <div class="task-id-badge" data-testid="tm-id" style="margin:2px 0 6px" title="同名タスクを区別するための内部ID">#${shortId(t.id)}</div>
@@ -2611,6 +2609,17 @@ function renderDetailPanel() {
       <div class="f-col"><label>プロジェクト</label><select id="tm-project" data-testid="tm-project">${projOpts}</select></div>
       <div class="f-col"><label>セクション</label><select id="tm-section" data-testid="tm-section">${secOpts}</select></div>
     </div>
+    <div class="f-row"><div class="f-col">
+      <label>タグ（カンマ区切り）</label><input id="tm-tags" data-testid="tm-tags" value="${esc((t.tags || []).join(", "))}">
+    </div></div>
+`}
+    <div class="f-row"><div class="f-col">
+      <label>添付（画像はCtrl+Vで貼り付けOK・自動圧縮）</label>
+      <div id="tm-atts" data-testid="tm-atts"></div>
+      <input type="file" id="tm-att-file" data-testid="tm-att-file" multiple style="display:none">
+      <button class="btn small" data-testid="tm-att-btn" style="align-self:flex-start">📎 ファイルを添付</button>
+    </div></div>
+    ${!detailExpanded ? "" : `
     <div class="f-row">
       <div class="f-col"><label>開始日・時刻</label>
         <div style="display:flex;gap:6px">
@@ -2641,38 +2650,6 @@ function renderDetailPanel() {
         </div>
       </div>
     </div>
-    <div class="f-row">
-      <div class="f-col"><label>進捗 <span id="tm-prog-val">${t.progress}%</span></label>
-        <input type="range" id="tm-progress" data-testid="tm-progress" min="0" max="100" step="5" value="${t.progress}"></div>
-      <div class="f-col" style="justify-content:flex-end">
-        <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:6px;white-space:nowrap;padding-bottom:6px">
-          <input type="checkbox" id="tm-milestone" ${t.isMilestone ? "checked" : ""}> ◆ マイルストーン</label>
-      </div>
-    </div>
-    <div class="f-row"><div class="f-col">
-      <label>依存タスク（完了するまで着手不可）</label>
-      <div id="tm-deps" data-testid="tm-deps">${(t.blockedBy || []).map(id => {
-        const p = getTask(id);
-        return p && !p.deletedAt ? `<span class="dep-chip" data-dep="${id}">🔒 ${esc(p.title)} <span class="task-id-badge">#${shortId(p.id)}</span> <button data-testid="dep-remove">✕</button></span>` : "";
-      }).join("")}</div>
-      <div class="dep-search">
-        <input id="tm-dep-add" data-testid="tm-dep-add" placeholder="＋依存タスクを名前かIDで検索して追加..." autocomplete="off">
-        <div id="tm-dep-add-list" class="dep-search-list" data-testid="tm-dep-add-list"></div>
-      </div>
-    </div></div>
-    <div class="f-row"><div class="f-col">
-      <label>次回アクション・ステータス</label>
-      <input id="tm-na-what" data-testid="tm-na-what" placeholder="何をするか" value="${esc(na.what || "")}">
-      <div style="display:flex;gap:6px;align-items:center;margin-top:4px">
-        <input id="tm-na-status" data-testid="tm-na-status" placeholder="ステータス（自由記述、例：連絡待ち）" value="${esc(na.status || "")}" style="flex:1;min-width:0">
-        <label style="font-size:12px;color:var(--text-dim);display:flex;align-items:center;gap:4px;white-space:nowrap">
-          <input type="checkbox" id="tm-na-waiting" data-testid="tm-na-waiting" ${t.waitingOnOther ? "checked" : ""}> 🤝対応待ち
-        </label>
-      </div>
-    </div></div>
-    <div class="f-row"><div class="f-col">
-      <label>タグ（カンマ区切り）</label><input id="tm-tags" data-testid="tm-tags" value="${esc((t.tags || []).join(", "))}">
-    </div></div>
     <div class="f-row"><div class="f-col">
       <label>繰り返し</label>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
@@ -2695,12 +2672,6 @@ function renderDetailPanel() {
       </div>
     </div></div>`}
     <div class="f-row"><div class="f-col">
-      <label>添付（画像はCtrl+Vで貼り付けOK・自動圧縮）</label>
-      <div id="tm-atts" data-testid="tm-atts"></div>
-      <input type="file" id="tm-att-file" data-testid="tm-att-file" multiple style="display:none">
-      <button class="btn small" data-testid="tm-att-btn" style="align-self:flex-start">📎 ファイルを添付</button>
-    </div></div>
-    <div class="f-row"><div class="f-col">
       <label>サブタスク（${kids.filter(k => k.status === "completed").length}/${kids.length}）※さらに階層化は子を開いて追加</label>
       <div id="tm-subtasks">${(function subTree(pid, depth) {
         return state.tasks.filter(x => x.parentTaskId === pid && !x.deletedAt)
@@ -2713,6 +2684,30 @@ function renderDetailPanel() {
       })(t.id, 0)}</div>
       <input id="tm-sub-new" data-testid="tm-sub-new" placeholder="サブタスクを追加（Enter）">
     </div></div>
+    ${!detailExpanded ? "" : `
+    <div class="f-row"><div class="f-col">
+      <label>依存タスク（完了するまで着手不可）</label>
+      <div id="tm-deps" data-testid="tm-deps">${(t.blockedBy || []).map(id => {
+        const p = getTask(id);
+        return p && !p.deletedAt ? `<span class="dep-chip" data-dep="${id}">🔒 ${esc(p.title)} <span class="task-id-badge">#${shortId(p.id)}</span> <button data-testid="dep-remove">✕</button></span>` : "";
+      }).join("")}</div>
+      <div class="dep-search">
+        <input id="tm-dep-add" data-testid="tm-dep-add" placeholder="＋依存タスクを名前かIDで検索して追加..." autocomplete="off">
+        <div id="tm-dep-add-list" class="dep-search-list" data-testid="tm-dep-add-list"></div>
+      </div>
+    </div></div>
+    <div class="f-row"><div class="f-col">
+      <label>次回アクション・ステータス</label>
+      <input id="tm-na-what" data-testid="tm-na-what" placeholder="何をするか" value="${esc(na.what || "")}">
+      <div style="display:flex;gap:6px;align-items:center;margin-top:4px">
+        <input id="tm-na-status" data-testid="tm-na-status" placeholder="ステータス（自由記述、例：連絡待ち）" value="${esc(na.status || "")}" style="flex:1;min-width:0">
+        <label style="font-size:12px;color:var(--text-dim);display:flex;align-items:center;gap:4px;white-space:nowrap">
+          <input type="checkbox" id="tm-na-waiting" data-testid="tm-na-waiting" ${t.waitingOnOther ? "checked" : ""}> 🤝対応待ち
+        </label>
+      </div>
+    </div></div>
+`}
+    ${parentHistoryHTML(t)}
     <div class="dp-foot">
       <span class="dp-proj">${t.projectId && getProject(t.projectId)
         ? `<span class="proj-dot" style="background:${getProject(t.projectId).color};display:inline-block;margin-right:5px"></span>${esc(getProject(t.projectId).name)}`
@@ -2979,9 +2974,6 @@ function renderDetailPanel() {
   $("[data-testid=tm-end-clear]").onclick = () => apply(() => { t.endDate = null; t.endTime = null; });
   $("[data-testid=tm-esd-clear]").onclick = () => apply(() => { t.earliestStartDate = null; });
   $("[data-testid=tm-due-clear]").onclick = () => apply(() => { t.dueDate = null; });
-  $("#tm-progress").oninput = () => { $("#tm-prog-val").textContent = $("#tm-progress").value + "%"; };
-  $("#tm-progress").onchange = e => apply(() => { t.progress = Number(e.target.value); });
-  $("#tm-milestone").onchange = e => apply(() => { t.isMilestone = e.target.checked; });
   $("#tm-tags").onchange = e => apply(() => {
     t.tags = e.target.value.split(",").map(s => s.trim()).filter(Boolean);
   });
@@ -3181,13 +3173,6 @@ function bulkFieldsHTML() {
         <input type="date" data-testid="bulk-due" style="flex:1.4">
       </div>
     </div>
-    <div class="bulk-field" data-field="progress">
-      <label><input type="checkbox" data-testid="bulk-progress-on"> 進捗</label>
-      <div class="bulk-inputs">
-        <input type="range" min="0" max="100" step="5" value="0" data-testid="bulk-progress" style="flex:1">
-        <span data-testid="bulk-progress-val" style="width:38px;text-align:right;font-size:12px;color:var(--text-dim)">0%</span>
-      </div>
-    </div>
     <div class="bulk-field" data-field="deps">
       <label><input type="checkbox" data-testid="bulk-deps-on"> 依存タスク（追加）</label>
       <div class="bulk-inputs" style="flex-direction:column;align-items:stretch">
@@ -3257,9 +3242,6 @@ function wireBulkFields(root) {
     $("[data-testid=bulk-section]").innerHTML = `<option value="">（なし）</option>` +
       state.sections.filter(s => s.projectId === pid).map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
   };
-  $("[data-testid=bulk-progress]").oninput = () => {
-    $("[data-testid=bulk-progress-val]").textContent = $("[data-testid=bulk-progress]").value + "%";
-  };
   // 依存タスク候補をタスク名で絞り込み（選択済みoptionはDOMに残したままdisplay:noneで隠すため選択状態は保持される）
   $("[data-testid=bulk-deps-search]").oninput = e => {
     const q = e.target.value.trim().toLowerCase();
@@ -3304,7 +3286,6 @@ function applyBulkFields(root, tasks) {
         t.dueDate = $("[data-testid=bulk-due]").value || null;
         changed = true;
       }
-      if (on("progress")) { t.progress = Number($("[data-testid=bulk-progress]").value); changed = true; }
       if (on("deps")) {
         const chosen = [...$("[data-testid=bulk-deps]").selectedOptions].map(o => o.value);
         const cur = new Set(t.blockedBy || []);
