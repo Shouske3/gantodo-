@@ -1558,7 +1558,7 @@ function handleTaskDrop(dragId, targetId, mode) {
       toast("サブタスクは5階層までです", "warn");
       return;
     }
-    drag.parentTaskId = targetId;
+    changeParentId(drag, targetId);
     drag.projectId = target.projectId || null;
     drag.sectionId = target.sectionId || null;
     const sibs = state.tasks.filter(x => x.parentTaskId === targetId && !x.deletedAt && x.id !== dragId);
@@ -1570,7 +1570,7 @@ function handleTaskDrop(dragId, targetId, mode) {
     toast(`「${drag.title}」を「${target.title}」のサブタスクにしました`);
   } else {
     // before/after: targetの兄弟として挿入（親・プロジェクト・セクションを引き継ぐ）
-    drag.parentTaskId = target.parentTaskId || null;
+    changeParentId(drag, target.parentTaskId || null);
     drag.projectId = target.projectId || null;
     drag.sectionId = target.sectionId || null;
     cascadeProject(dragId, drag.projectId);
@@ -1627,7 +1627,7 @@ function handleTaskDropMulti(dragIds, targetId, mode) {
     const sibs = state.tasks.filter(x => x.parentTaskId === targetId && !x.deletedAt && !dragIdSet.has(x.id));
     let nextOrder = sibs.length ? Math.max(...sibs.map(s => s.sortOrder)) + 1 : 0;
     for (const t of valid) {
-      t.parentTaskId = targetId;
+      changeParentId(t, targetId);
       t.projectId = target.projectId || null;
       t.sectionId = target.sectionId || null;
       t.sortOrder = nextOrder++;
@@ -1649,7 +1649,7 @@ function handleTaskDropMulti(dragIds, targetId, mode) {
     const idx = sibs.findIndex(x => x.id === targetId);
     sibs.splice(mode === "before" ? idx : idx + 1, 0, ...valid);
     for (const t of valid) {
-      t.parentTaskId = target.parentTaskId || null;
+      changeParentId(t, target.parentTaskId || null);
       t.projectId = target.projectId || null;
       t.sectionId = target.sectionId || null;
       cascadeProject(t.id, t.projectId);
@@ -1663,6 +1663,42 @@ function handleTaskDropMulti(dragIds, targetId, mode) {
   }
 }
 
+// 親タスクの付け替えは必ずここを通す: 変更前の親を t.parentHistory（新しい順・最大10件）に残し、
+// 誤って親を変えたときに詳細パネルの「親の変更履歴」から元の親を探して戻せるようにする。
+// 親が後で削除・改名されても分かるよう、変更時点の親タイトルも保存する。タスクの項目なので他端末にも同期される。
+const PARENT_HISTORY_MAX = 10;
+function changeParentId(t, newId) {
+  newId = newId || null;
+  const oldId = t.parentTaskId || null;
+  if (oldId === newId) return;
+  const titleOf = id => (id ? (getTask(id)?.title || "") : "");
+  const entry = { from: oldId, fromTitle: titleOf(oldId), to: newId, toTitle: titleOf(newId), at: nowISO() };
+  t.parentHistory = [entry, ...(Array.isArray(t.parentHistory) ? t.parentHistory : [])].slice(0, PARENT_HISTORY_MAX);
+  t.parentTaskId = newId;
+}
+// 詳細パネルの「親の変更履歴」。変更前の親がまだ存在すれば「戻す」で元の親へ付け替えられる。
+function parentHistoryHTML(t) {
+  const hist = Array.isArray(t.parentHistory) ? t.parentHistory : [];
+  if (!hist.length) return "";
+  const label = (id, title) => {
+    if (!id) return "（親なし）";
+    const p = getTask(id);
+    const name = p ? p.title : (title || "不明なタスク");
+    return esc(name) + (!p || p.deletedAt ? "（削除済み）" : "");
+  };
+  const fmt = iso => { const d = new Date(iso); return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  const cur = t.parentTaskId || null;
+  const rows = hist.map(h => {
+    const p = h.from ? getTask(h.from) : null;
+    const canRevert = (h.from || null) !== cur && (!h.from || (p && !p.deletedAt && !isDescendantOf(h.from, t.id)));
+    return `<div data-testid="tm-parent-history-row" style="display:flex;align-items:center;gap:6px;font-size:12px;padding:2px 0">
+      <span style="color:var(--text-dim);flex:none">${fmt(h.at)}</span>
+      <span style="flex:1;min-width:0">${label(h.from, h.fromTitle)} → ${label(h.to, h.toTitle)}</span>
+      ${canRevert ? `<button class="btn small" data-testid="tm-parent-revert" data-to="${h.from || ""}" title="変更前の親に戻す">戻す</button>` : ""}
+    </div>`;
+  }).join("");
+  return `<details data-testid="tm-parent-history" style="margin:-2px 0 6px"><summary style="font-size:12px;color:var(--text-dim);cursor:pointer">🕘 親の変更履歴（${hist.length}）</summary>${rows}</details>`;
+}
 // 詳細パネルの「親タスクを検索して設定」から使う、D&Dの"into"モードと同等の付け替え処理
 function setTaskParent(taskId, newParentId) {
   const t = getTask(taskId), parent = getTask(newParentId);
@@ -1675,7 +1711,7 @@ function setTaskParent(taskId, newParentId) {
     toast("サブタスクは5階層までです", "warn");
     return;
   }
-  t.parentTaskId = newParentId;
+  changeParentId(t, newParentId);
   t.projectId = parent.projectId || null;
   t.sectionId = parent.sectionId || null;
   const sibs = state.tasks.filter(x => x.parentTaskId === newParentId && !x.deletedAt && x.id !== taskId);
@@ -1690,7 +1726,7 @@ function clearTaskParent(taskId) {
   const t = getTask(taskId);
   if (!t || !t.parentTaskId) return;
   const title = t.title;
-  t.parentTaskId = null;
+  changeParentId(t, null);
   touch(t);
   commit();
   toast(`「${title}」を親タスクから独立させました`);
@@ -2556,7 +2592,7 @@ function renderDetailPanel() {
           : `<span style="font-size:12px;color:var(--text-dim)">親タスクなし</span>`}
         <button class="btn small" data-testid="tm-parent-edit">${validParent ? "変更" : "＋設定"}</button>
         ${validParent ? `<button class="btn small" data-testid="tm-parent-clear" title="親タスクから独立させる">✕</button>` : ""}
-      </div>`;
+      </div>${parentHistoryHTML(t)}`;
     })()}
     <input id="tm-title" data-testid="tm-title" class="dp-title" value="${esc(t.title)}" placeholder="タイトル">
     <div class="task-id-badge" data-testid="tm-id" style="margin:2px 0 6px" title="同名タスクを区別するための内部ID">#${shortId(t.id)}</div>
@@ -2725,6 +2761,9 @@ function renderDetailPanel() {
   });
 
   // 親タスクへのパンくず・変更/解除・検索して設定
+  panel.querySelectorAll("[data-testid=tm-parent-revert]").forEach(b => {
+    b.onclick = () => { const to = b.dataset.to; if (to) setTaskParent(t.id, to); else clearTaskParent(t.id); };
+  });
   const crumb = $("[data-testid=dp-parent]");
   if (crumb) crumb.onclick = () => openTaskModal(t.parentTaskId);
   const parentEditBtn = $("[data-testid=tm-parent-edit]");
@@ -2868,7 +2907,7 @@ function renderDetailPanel() {
     apply(() => {
       t.projectId = e.target.value || null;
       t.sectionId = null;
-      if (wasSub) t.parentTaskId = null;
+      if (wasSub) changeParentId(t, null);
       cascadeProject(t.id, t.projectId); // 自身の子孫にも引き継ぐ
     });
     if (wasSub) toast(`「${t.title}」を独立したタスクとして移動しました`);
@@ -2877,7 +2916,7 @@ function renderDetailPanel() {
     const wasSub = !!t.parentTaskId;
     apply(() => {
       t.sectionId = e.target.value || null;
-      if (wasSub) t.parentTaskId = null;
+      if (wasSub) changeParentId(t, null);
     });
     if (wasSub) toast(`「${t.title}」を独立したタスクとして移動しました`);
   };
@@ -3242,7 +3281,7 @@ function applyBulkFields(root, tasks) {
       if (on("project")) {
         t.projectId = $("[data-testid=bulk-project]").value || null;
         t.sectionId = null;
-        if (t.parentTaskId) t.parentTaskId = null; // サブタスクは親子木構造で表示位置が決まるため、プロジェクト変更時は親から独立させる
+        if (t.parentTaskId) changeParentId(t, null); // サブタスクは親子木構造で表示位置が決まるため、プロジェクト変更時は親から独立させる
         cascadeProject(t.id, t.projectId);
         changed = true;
       }
