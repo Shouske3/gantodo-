@@ -433,6 +433,7 @@ svg text { user-select: none; }
 #tm-note-view a { color: var(--accent); }
 #tm-note-view p { margin: 4px 0; }
 /* メモプレビュー共通: 区切り線(---)と、空白行の余白(md-blank) */
+.dp-sep { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 #tm-note-view hr, #memo-preview hr { border: none; border-top: 1px solid var(--border); margin: 8px 0; }
 #tm-note-view .md-blank, #memo-preview .md-blank { height: 1em; }
 /* 添付 */
@@ -2619,6 +2620,7 @@ function renderDetailPanel() {
       <input type="file" id="tm-att-file" data-testid="tm-att-file" multiple style="display:none">
       <button class="btn small" data-testid="tm-att-btn" style="align-self:flex-start">📎 ファイルを添付</button>
     </div></div>
+    <hr class="dp-sep" data-testid="tm-sep-att">
     ${!detailExpanded ? "" : `
     <div class="f-row">
       <div class="f-col"><label>開始日・時刻</label>
@@ -2670,7 +2672,9 @@ function renderDetailPanel() {
         <label style="font-size:11px;color:var(--text-dim);white-space:nowrap">終了日（任意）</label>
         <input type="date" id="tm-repeat-until" data-testid="tm-repeat-until" value="${t.repeat?.until || ""}" style="flex:1">
       </div>
-    </div></div>`}
+    </div></div>
+    <hr class="dp-sep" data-testid="tm-sep-repeat">
+`}
     <div class="f-row"><div class="f-col">
       <label>サブタスク（${kids.filter(k => k.status === "completed").length}/${kids.length}）※さらに階層化は子を開いて追加</label>
       <div id="tm-subtasks">${(function subTree(pid, depth) {
