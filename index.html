@@ -2654,13 +2654,13 @@ function renderDetailPanel() {
     </div>
     <div class="f-row"><div class="f-col">
       <label>繰り返し</label>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-        <select id="tm-repeat-unit" data-testid="tm-repeat-unit">
+      <div data-testid="tm-repeat-row" style="display:flex;gap:6px;flex-wrap:nowrap;align-items:center">
+        <select id="tm-repeat-unit" data-testid="tm-repeat-unit" style="flex:1;min-width:0">
           <option value="">なし</option>
           ${["day", "week", "month", "year"].map(u => `<option value="${u}" ${t.repeat?.unit === u ? "selected" : ""}>${{ day: "日", week: "週", month: "ヶ月", year: "年" }[u]}ごと</option>`).join("")}
         </select>
-        <input type="number" id="tm-repeat-interval" data-testid="tm-repeat-interval" min="1" value="${t.repeat?.interval || 1}" style="width:56px">
-        <select id="tm-repeat-from" data-testid="tm-repeat-from">
+        <input type="number" id="tm-repeat-interval" data-testid="tm-repeat-interval" min="1" value="${t.repeat?.interval || 1}" style="width:56px;flex:none">
+        <select id="tm-repeat-from" data-testid="tm-repeat-from" style="flex:1;min-width:0">
           <option value="due" ${!t.repeat || t.repeat.from !== "completion" ? "selected" : ""}>期日基準</option>
           <option value="completion" ${t.repeat?.from === "completion" ? "selected" : ""}>完了日基準</option>
         </select>
