@@ -195,6 +195,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .badge.overdue { background: var(--danger); color: #fff; }
 .badge.blocked { color: var(--danger); }
 .badge.waiting { color: var(--warn); }
+.badge.pin { color: var(--accent); }
 .badge.ready { color: var(--ok); }
 .badge.tag { color: var(--accent); }
 .badge.ms { color: var(--milestone); }
@@ -710,6 +711,7 @@ function normalizeTask(t) {
   if (!Array.isArray(t.attachments)) t.attachments = [];
   if (t.priority == null) t.priority = "none";
   if (t.waitingOnOther == null) t.waitingOnOther = false;
+  if (t.pinned == null) t.pinned = false;
   // 廃止したフラグ(旧「習慣」isHabit・その後のhideFromGantt/shareToCalendar)が残っていても無視されるが、掃除しておく。
   delete t.isHabit; delete t.hideFromGantt; delete t.shareToCalendar;
   return t;
@@ -1228,6 +1230,15 @@ function toggleDelegated(id) {
   commit();
   toast(t.waitingOnOther ? "🤝 人に任せた置き場に移動しました" : "🔓 通常のタスクに戻しました");
 }
+// ピン留めの切り替え（「今日すること」で常に先頭グループに出す）
+function togglePinned(id) {
+  const t = getTask(id);
+  if (!t) return;
+  t.pinned = !t.pinned;
+  touch(t);
+  commit();
+  toast(t.pinned ? "📌 ピン留めしました" : "📌 ピン留めを解除しました");
+}
 
 // 自動優先スコア（仕様 12.2）
 // 時間指定タスクは並び順で別扱い（00:00〜18:00は最優先・18:00〜24:00は最後）のため、
@@ -1401,7 +1412,7 @@ function newTask(fields) {
     projectId: null, sectionId: null, parentTaskId: null,
     priority: "none", tags: [], assignee: "", category: "",
     startDate: null, startTime: null, endDate: null, endTime: null, dueDate: null, earliestStartDate: null,
-    blockedBy: [], isMilestone: false, waitingOnOther: false, nextAction: null, repeat: null,
+    blockedBy: [], isMilestone: false, waitingOnOther: false, pinned: false, nextAction: null, repeat: null,
     attachments: [], collapsed: false, gcalEventId: null,
     sortOrder: nextTopSortOrder(),
     createdAt: nowISO(), updatedAt: nowISO(), completedAt: null, deletedAt: null, archivedAt: null,
@@ -2033,6 +2044,7 @@ function taskRowEl(t, opts = {}) {
     const endOd = t.status === "active" && t.endDate && t.endDate < today; // 終了日が過ぎたら期間バッジも期限切れ表示
     badges.push(`<span class="badge ${endOd ? "overdue" : ""}">期間 ${fmtDisp(t.startDate)}${t.startTime ? " " + t.startTime : ""}〜${fmtDisp(t.endDate)}${t.endTime ? " " + t.endTime : ""}${endOd ? " 超過" + diffDays(today, t.endDate) + "日" : ""}</span>`);
   }
+  if (t.pinned) badges.push(`<span class="badge pin">📌 ピン留め</span>`);
   if (t.waitingOnOther) badges.push(`<span class="badge waiting">🤝 人に任せ中</span>`);
   if (blocked) {
     const names = (t.blockedBy || []).map(id => getTask(id)).filter(p => p && !p.deletedAt && p.status !== "completed").map(p => p.title);
@@ -2573,6 +2585,7 @@ function renderDetailPanel() {
         <button class="flag-btn ${t.priority === "none" ? "sel" : ""}" data-p="none" data-testid="tm-prio-none" style="color:var(--text-dim)" title="優先度: なし">⚐</button>
       </div>
       <span class="dp-status">${statusLine}</span>
+      <button class="btn small ${t.pinned ? "primary" : ""}" data-testid="tm-pin" title="今日することの先頭にピン留め/解除">📌</button>
       <button class="btn small ${t.waitingOnOther ? "primary" : ""}" data-testid="tm-delegate" title="人に任せた（返信待ち）に切り替え/解除">🤝</button>
       <button class="btn small dp-close-btn" data-testid="tm-close" style="margin-left:auto" title="閉じる（Esc・下にスワイプでも閉じます）">✕</button>
     </div>
@@ -2741,6 +2754,7 @@ function renderDetailPanel() {
     }, { passive: true });
   }
   $("[data-testid=tm-check]").onclick = () => toggleComplete(t.id);
+  $("[data-testid=tm-pin]").onclick = () => togglePinned(t.id);
   $("[data-testid=tm-delegate]").onclick = () => toggleDelegated(t.id);
   $("[data-testid=tm-archive-toggle]").onclick = () => { const wasArchived = isArchived(t); toggleTaskArchive(t.id); if (!wasArchived) closeDetail(); };
   $("[data-testid=tm-complete]").onclick = () => toggleComplete(t.id);
@@ -3604,10 +3618,9 @@ function renderToday(body, actions) {
       <span style="font-size:12px">ブロック中・開始可能日前のタスクはここに表示されません</span></div>`);
   }
 
-  const listWrap = document.createElement("div");
-  listWrap.id = "today-list";
-  body.appendChild(listWrap);
-  for (const t of ordered) {
+  // ピン留め（TickTick風）: 常にスコア順の先頭グループとして別枠表示する。D&Dの並び替え対象（ordered/manualOrder）は
+  // ピン留めの有無で分けない＝ドラッグはこれまで通り全体の優先順位を動かすだけで、表示上の所属グループはt.pinnedのみで決まる。
+  const buildTodayRow = (t) => {
     const row = taskRowEl(t, { showProject: true, tree: true });
     row.classList.add("today-row");
     row.draggable = true;
@@ -3618,6 +3631,15 @@ function renderToday(body, actions) {
     sc.setAttribute("data-testid", "today-score");
     sc.textContent = Math.round(autoPriorityScore(t));
     row.insertBefore(sc, row.querySelector(".t-main"));
+    // ピン留め切替ボタン
+    const pinBtn = document.createElement("button");
+    pinBtn.className = "btn small" + (t.pinned ? " primary" : "");
+    pinBtn.setAttribute("data-testid", "today-pin-btn");
+    pinBtn.textContent = "📌";
+    pinBtn.title = t.pinned ? "ピン留めを解除" : "ピン留め（先頭グループに固定）";
+    pinBtn.style.cssText = "margin-top:1px;flex:none";
+    pinBtn.onclick = e => { e.stopPropagation(); togglePinned(t.id); };
+    row.appendChild(pinBtn);
     // 先送り／今日へボタン。期限超過（納期または終了日が過去）のタスクは「明日へ」だと翌日になって
     // 今日すること一覧から外れてしまうため、「今日へ」（今日に寄せる）ボタンにする。
     const overdue = isOverdue(t);
@@ -3693,7 +3715,28 @@ function renderToday(body, actions) {
         handleTaskDrop(dragIds[0], t.id, mode);
       }
     });
-    listWrap.appendChild(row);
+    return row;
+  };
+
+  const pinnedTasks = ordered.filter(t => t.pinned);
+  const restTasks = ordered.filter(t => !t.pinned);
+
+  if (pinnedTasks.length) {
+    body.insertAdjacentHTML("beforeend", `<div class="today-head" data-testid="pinned-head">📌 ピン留めされました (${pinnedTasks.length})</div>`);
+    const pinnedWrap = document.createElement("div");
+    pinnedWrap.id = "today-pinned-list";
+    body.appendChild(pinnedWrap);
+    for (const t of pinnedTasks) {
+      pinnedWrap.appendChild(buildTodayRow(t));
+      appendTaskKids(pinnedWrap, t, 0, { showProject: false, dnd: true }); // サブタスクもD&D可能なツリー表示
+    }
+  }
+
+  const listWrap = document.createElement("div");
+  listWrap.id = "today-list";
+  body.appendChild(listWrap);
+  for (const t of restTasks) {
+    listWrap.appendChild(buildTodayRow(t));
     appendTaskKids(listWrap, t, 0, { showProject: false, dnd: true }); // サブタスクもD&D可能なツリー表示
   }
 
