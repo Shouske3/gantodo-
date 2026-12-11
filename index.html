@@ -221,6 +221,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 }
 .today-row.dragover { border-top: 2px solid var(--accent); }
 .today-head { display: flex; align-items: center; gap: 8px; margin: 16px 0 6px; font-weight: 700; color: var(--text-dim); }
+.today-divider { height: 1px; background: var(--border); margin: 14px 0; }
 
 /* ===== Dashboard ===== */
 .dash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
@@ -3584,6 +3585,8 @@ function renderMemoPanel(panel, memo) {
 /*========================================================
   「今日すること」ページ（仕様12）
 ========================================================*/
+// 「ピン留めされました」の開閉状態（セッション内のみ、doneOpenと同じ考え方）
+let todayPinnedOpen = true;
 function renderToday(body, actions) {
   const isG = ganttToggle(actions, "today", `
     <button class="btn small" data-testid="today-reset-order" style="margin-left:8px">自動順に戻す</button>
@@ -3667,6 +3670,7 @@ function renderToday(body, actions) {
       let dragIds = parseDragIds(e).filter(id => id !== t.id);
       if (!dragIds.length) return;
       if (e.ctrlKey || e.metaKey) { // Ctrl（Macは⌘）を押しながらドロップ＝複製（③）
+        e.stopPropagation(); // 複製元タスクのピン留め状態は変えない
         const copies = duplicateTasks(dragIds);
         if (!copies.length) return;
         if (mode === "into") { handleTaskDropMulti(copies, t.id, "into"); }
@@ -3712,19 +3716,46 @@ function renderToday(body, actions) {
   const pinnedTasks = ordered.filter(t => t.pinned);
   const restTasks = ordered.filter(t => !t.pinned);
 
+  // ピン留めグループへ/から丸ごとドラッグ&ドロップした場合、t.pinnedをそのグループに合わせる（②③）
+  const applyPinDrop = (e, pinned) => {
+    const dragIds = parseDragIds(e);
+    let changed = false;
+    for (const id of dragIds) {
+      const dt = getTask(id);
+      if (dt && !!dt.pinned !== pinned) { dt.pinned = pinned; touch(dt); changed = true; }
+    }
+    if (changed) commit();
+  };
+
   if (pinnedTasks.length) {
-    body.insertAdjacentHTML("beforeend", `<div class="today-head" data-testid="pinned-head">📌 ピン留めされました (${pinnedTasks.length})</div>`);
+    const head = document.createElement("div");
+    head.className = "today-head sec-head" + (todayPinnedOpen ? "" : " collapsed");
+    head.setAttribute("data-testid", "pinned-head");
+    head.innerHTML = `<span class="tri">▼</span> 📌 ピン留めされました (${pinnedTasks.length})`;
+    head.onclick = () => { todayPinnedOpen = !todayPinnedOpen; render(); };
+    head.addEventListener("dragover", e => e.preventDefault());
+    head.addEventListener("drop", e => { e.preventDefault(); applyPinDrop(e, true); });
+    body.appendChild(head);
+
     const pinnedWrap = document.createElement("div");
     pinnedWrap.id = "today-pinned-list";
+    pinnedWrap.addEventListener("dragover", e => e.preventDefault());
+    pinnedWrap.addEventListener("drop", e => { e.preventDefault(); applyPinDrop(e, true); });
     body.appendChild(pinnedWrap);
-    for (const t of pinnedTasks) {
-      pinnedWrap.appendChild(buildTodayRow(t));
-      appendTaskKids(pinnedWrap, t, 0, { showProject: false, dnd: true }); // サブタスクもD&D可能なツリー表示
+    if (todayPinnedOpen) {
+      for (const t of pinnedTasks) {
+        pinnedWrap.appendChild(buildTodayRow(t));
+        appendTaskKids(pinnedWrap, t, 0, { showProject: false, dnd: true }); // サブタスクもD&D可能なツリー表示
+      }
     }
+    // ①ピン留めグループと通常グループの間の区切り線
+    body.insertAdjacentHTML("beforeend", `<div class="today-divider" data-testid="today-divider"></div>`);
   }
 
   const listWrap = document.createElement("div");
   listWrap.id = "today-list";
+  listWrap.addEventListener("dragover", e => e.preventDefault());
+  listWrap.addEventListener("drop", e => { e.preventDefault(); applyPinDrop(e, false); });
   body.appendChild(listWrap);
   for (const t of restTasks) {
     listWrap.appendChild(buildTodayRow(t));
