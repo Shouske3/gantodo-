@@ -3631,15 +3631,6 @@ function renderToday(body, actions) {
     sc.setAttribute("data-testid", "today-score");
     sc.textContent = Math.round(autoPriorityScore(t));
     row.insertBefore(sc, row.querySelector(".t-main"));
-    // ピン留め切替ボタン
-    const pinBtn = document.createElement("button");
-    pinBtn.className = "btn small" + (t.pinned ? " primary" : "");
-    pinBtn.setAttribute("data-testid", "today-pin-btn");
-    pinBtn.textContent = "📌";
-    pinBtn.title = t.pinned ? "ピン留めを解除" : "ピン留め（先頭グループに固定）";
-    pinBtn.style.cssText = "margin-top:1px;flex:none";
-    pinBtn.onclick = e => { e.stopPropagation(); togglePinned(t.id); };
-    row.appendChild(pinBtn);
     // 先送り／今日へボタン。期限超過（納期または終了日が過去）のタスクは「明日へ」だと翌日になって
     // 今日すること一覧から外れてしまうため、「今日へ」（今日に寄せる）ボタンにする。
     const overdue = isOverdue(t);
