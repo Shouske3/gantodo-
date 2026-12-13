@@ -1477,7 +1477,15 @@ async function flushCalendarSync() {
   // syncTaskToCalendarが並行実行され、両方がeventId未設定を見て予定を二重作成してしまうため）。
   // 1回のフラッシュは今キューにあるぶんだけ処理する（whileで回すと、フラッシュ中に再キューされた
   // 場合に無限ループになるため。取りこぼしは次回のフラッシュで処理される）。
-  if (calendarFlushInFlight) return;
+  // 前のフラッシュがまだ進行中（GASの応答待ち）なら、今回ぶんは捨てずにデバウンス後に再試行する
+  // （捨てたままだと、以後そのタスクが二度と編集されない限りカレンダーに反映されない）。
+  if (calendarFlushInFlight) {
+    if (pendingCalendarSyncIds.size) {
+      clearTimeout(calendarSyncTimer);
+      calendarSyncTimer = setTimeout(flushCalendarSync, calendarSyncDelay);
+    }
+    return;
+  }
   calendarFlushInFlight = true;
   try {
     const ids = [...pendingCalendarSyncIds];
@@ -1523,6 +1531,7 @@ async function syncTaskToCalendar(t) {
       method: "POST", headers: { "Content-Type": "text/plain" },
       body: JSON.stringify(body),
     });
+    if (!res.ok) throw new Error("gcalUpsert http " + res.status); // GASのクォータ超過等はHTML等の非JSONで返ることがある
     const json = await res.json();
     if (json.eventId && json.eventId !== t.gcalEventId) {
       t.gcalEventId = json.eventId;
@@ -1530,7 +1539,12 @@ async function syncTaskToCalendar(t) {
       save();
     }
   } catch (e) {
-    // 通信エラーは静かに無視（次にこのタスクがtouchされた時に再試行される）
+    // 通信エラー・GAS側の一時エラーは、このタスクを再度キューに積んで次のデバウンスで自動リトライする。
+    // 以前は「次にこのタスクがtouchされた時に再試行される」という設計だったが、複製直後に日時を設定した
+    // タスクなど、その後そのタスクを一度も編集し直さないケースでは永久にカレンダーへ反映されなかった
+    // （複製→日時設定→一度も再touchしない、だと失敗時に再試行の機会が二度と来ない）。
+    // 2026-12-13: 失敗時は自分自身を再キューしてリトライを保証する（ユーザー報告: 複製タスク#p5j2jo等）。
+    queueCalendarSync(t.id);
   }
 }
 
