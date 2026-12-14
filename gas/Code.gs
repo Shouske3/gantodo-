@@ -348,8 +348,31 @@ const MCP_TOOLS = [
         dueDate: { type: "string", description: "YYYY-MM-DD" },
         priority: { type: "string", enum: ["high", "medium", "low", "none"] },
         completed: { type: "boolean", description: "trueで完了、falseで未完了に戻す" },
+        pinned: { type: "boolean", description: "trueで「今日すること」の先頭（ピン留め）に固定、falseで解除" },
       },
       required: ["id"],
+    },
+  },
+  {
+    name: "gantodo_list_today",
+    description: "「今日すること」画面に出る対象タスク（index.htmlのtodayTasks()と同じ判定）を、並び替えに" +
+      "必要な項目つきでJSON配列として返す。毎朝の自動並び替え・ピン留めで使う。",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "gantodo_set_today_order",
+    description: "「今日すること」画面のタスクの並び順を一括で指定する（手動並び順として保存される）。" +
+      "ids に渡した順番がそのまま今日の並び順になる。渡されなかった今日のタスクは自動スコア順のまま先頭に残る" +
+      "（アプリ側の既存仕様）。日付が変わると翌日は自動的にリセットされるため、原則その日の分として呼ぶこと。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ids: {
+          type: "array", items: { type: "string" },
+          description: "タスクIDの配列（内部IDの下6桁でも可）。この順番が今日の並び順になる",
+        },
+      },
+      required: ["ids"],
     },
   },
 ];
@@ -393,6 +416,8 @@ function callMcpTool_(name, args) {
   if (name === "gantodo_add_task") return mcpAddTask_(args);
   if (name === "gantodo_list_tasks") return mcpListTasks_(args);
   if (name === "gantodo_update_task") return mcpUpdateTask_(args);
+  if (name === "gantodo_list_today") return mcpListToday_(args);
+  if (name === "gantodo_set_today_order") return mcpSetTodayOrder_(args);
   throw new Error("不明なツール: " + name);
 }
 
@@ -435,7 +460,7 @@ function mcpAddTask_(args) {
     startDate: args.startDate || null, startTime: args.startDate ? (args.startTime || null) : null,
     endDate: args.endDate || null, endTime: args.endDate ? (args.endTime || null) : null,
     dueDate: args.dueDate || null, earliestStartDate: null,
-    blockedBy: [], isMilestone: false, waitingOnOther: false, nextAction: null, repeat: null,
+    blockedBy: [], isMilestone: false, waitingOnOther: false, pinned: false, nextAction: null, repeat: null,
     attachments: [], collapsed: false, gcalEventId: null,
     sortOrder: min - 1,
     createdAt: nowISO_(), updatedAt: nowISO_(), completedAt: null, deletedAt: null,
@@ -483,6 +508,7 @@ function mcpUpdateTask_(args) {
   if (!t) throw new Error("タスクが見つかりません: id=" + args.id);
   const fields = ["title", "note", "startDate", "startTime", "endDate", "endTime", "dueDate", "priority"];
   for (const f of fields) if (args[f] !== undefined) t[f] = args[f];
+  if (args.pinned !== undefined) t.pinned = !!args.pinned;
   if (args.completed === true) { t.status = "completed"; t.completedAt = nowISO_(); t.progress = 100; }
   else if (args.completed === false) { t.status = "active"; t.completedAt = null; if (t.progress === 100) t.progress = 0; }
   t.updatedAt = nowISO_();
@@ -490,6 +516,66 @@ function mcpUpdateTask_(args) {
   writeData_(data);
   return "更新しました: #" + t.id.slice(-6) + " 「" + t.title + "」" +
     (t.gcalEventId ? " ／ Googleカレンダーも更新しました" : "");
+}
+
+// index.htmlのisBlocked/isWaiting/canStart/hasTodayReason/isOverdue/todayTasks()と同じ判定基準をGAS側に移植したもの。
+function isBlocked_(data, t) {
+  return (t.blockedBy || []).some(function (id) {
+    const p = data.tasks.find(function (x) { return x.id === id; });
+    return p && !p.deletedAt && p.status !== "completed";
+  });
+}
+function isWaiting_(t, today) {
+  return !!t.earliestStartDate && today < t.earliestStartDate;
+}
+function hasTodayReason_(data, t, today) {
+  if (t.dueDate && t.dueDate <= today) return true;
+  if (t.startDate && t.startDate <= today && (!t.endDate || today <= t.endDate)) return true;
+  if (t.endDate && t.endDate < today) return true;
+  if ((data.today && data.today.manualAdded || []).indexOf(t.id) !== -1) return true;
+  return false;
+}
+function isOverdue_(t, today) {
+  return t.status === "active" && ((t.dueDate && t.dueDate < today) || (t.endDate && t.endDate < today));
+}
+function mcpListToday_() {
+  const data = readData_() || { projects: [], tasks: [], today: null };
+  const today = todayStr_();
+  const tasks = (data.tasks || []).filter(function (t) {
+    if (t.deletedAt || t.status !== "active" || t.waitingOnOther) return false;
+    const canStart = !isBlocked_(data, t) && !isWaiting_(t, today);
+    return (canStart && hasTodayReason_(data, t, today)) || isOverdue_(t, today);
+  });
+  const out = tasks.map(function (t) {
+    const p = data.projects.find(function (x) { return x.id === t.projectId; });
+    const parent = t.parentTaskId ? data.tasks.find(function (x) { return x.id === t.parentTaskId; }) : null;
+    return {
+      id: t.id.slice(-6), title: t.title, project: p ? p.name : null, category: t.category || null,
+      tags: t.tags || [], priority: t.priority || "none", pinned: !!t.pinned,
+      startDate: t.startDate || null, startTime: t.startTime || null,
+      endDate: t.endDate || null, endTime: t.endTime || null, dueDate: t.dueDate || null,
+      repeat: !!t.repeat, parentTitle: parent ? parent.title : null,
+      overdue: isOverdue_(t, today),
+    };
+  });
+  return JSON.stringify({ date: today, currentOrder: (data.today && data.today.manualOrder) || null, tasks: out });
+}
+
+function mcpSetTodayOrder_(args) {
+  if (!args.ids || !args.ids.length) throw new Error("idsは必須です（1件以上）");
+  const data = readData_();
+  if (!data) throw new Error("データがまだありません");
+  const resolved = args.ids.map(function (idOrShort) {
+    const t = findTaskById_(data, idOrShort);
+    if (!t) throw new Error("タスクが見つかりません: id=" + idOrShort);
+    return t.id;
+  });
+  data.today = data.today || { date: todayStr_(), manualOrder: null, manualAdded: [], updatedAt: nowISO_() };
+  data.today.date = todayStr_();
+  data.today.manualOrder = resolved;
+  data.today.updatedAt = nowISO_();
+  writeData_(data);
+  return "「今日すること」の並び順を" + resolved.length + "件で更新しました";
 }
 
 function jsonRpcResult_(id, result) {
