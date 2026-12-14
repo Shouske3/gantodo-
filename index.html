@@ -3603,18 +3603,11 @@ function renderMemoPanel(panel, memo) {
 let todayPinnedOpen = true;
 function renderToday(body, actions) {
   const isG = ganttToggle(actions, "today", `
-    <button class="btn small" data-testid="today-reset-order" style="margin-left:8px">自動順に戻す</button>
     <button class="btn small primary" data-testid="today-add" style="margin-left:6px">＋今日やる</button>`);
   if (isG) {
     drawGantt(body, ganttRowsFor(excludeNested(todayTasks())));
     return;
   }
-  actions.querySelector("[data-testid=today-reset-order]").onclick = () => {
-    state.today.manualOrder = null;
-    state.today.updatedAt = nowISO();
-    commit();
-    toast("自動優先順位に戻しました");
-  };
   actions.querySelector("[data-testid=today-add]").onclick = openTodayPicker;
 
   const all = excludeNested(todayTasks()); // サブタスクは親の下にツリー表示
