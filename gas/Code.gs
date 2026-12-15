@@ -12,8 +12,8 @@
  */
 
 // ★ この行を、GanTODOアプリの「設定・データ → 共有キー」に入っている合言葉と“完全に同じ”にしてください。
-//    （今あなたのアプリに入っている値: shosuke-gantodo-2026 ／ 変えると同期できなくなります）
-const SHARED_KEY = "watashi-no-aikotoba";
+//    （今あなたのアプリに入っている値: watashi-no-aikotoba ／ 変えると同期できなくなります）
+const SHARED_KEY = "nvpCtBHakGef6ege";
 
 function doPost(e) {
   let req;
