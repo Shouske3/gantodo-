@@ -5342,6 +5342,7 @@ async function syncNow(statusEl, opts = {}) {
   };
   setStatus("同期中...");
   let step = "pull"; // どの段階で失敗したかを失敗トーストに出すためのマーカー
+  let failed = false;
   try {
     // pullは添付本体を載せず軽く受け取る（skipFiles）。添付は後で getFiles で小分けに取得する。
     // text/plain でPOSTするとCORSプリフライトを回避できる（GASの制約対応）
@@ -5422,9 +5423,14 @@ async function syncNow(statusEl, opts = {}) {
     window.__lastSyncError = `[${step}/${e.name || "Error"}] ${e.message}`;
     setStatus(`✖ 失敗[${step}] ${e.name || "Error"}`);
     if (!quiet) toast(`同期失敗[${step}/${e.name || "Error"}]: ${e.message}`, "error");
+    failed = true;
   } finally {
     syncInFlight = false;
   }
+  // 自動同期(quiet)が失敗した場合、その後そのタスクを一度も再編集しないと二度と同期の機会が来ない
+  // （カレンダー連携で2026-12-13に見つかった「複製タスクが永久に反映されない」バグと同じ原因）。
+  // 15秒後に自動リトライして、未送信のまま放置されないようにする（syncInFlightが戻った後に呼ぶ必要がある）。
+  if (quiet && failed) queueSync();
   // 添付本体の取得は「同期完了」の後で背景実行する（大量の添付があってもタスク・メモの同期＝表示更新は即完了させる）。
   backgroundFetchMissingFiles();
 }
